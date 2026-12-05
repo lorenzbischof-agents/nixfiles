@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - gha-vm-fork-cache
   pull_request:
     branches:
       - main
