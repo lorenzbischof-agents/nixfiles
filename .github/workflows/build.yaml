@@ -99,7 +99,11 @@ jobs:
             # nix-cache-info value, which put it ahead of both. The GHA cache's
             # narinfos carry the same s3 signature the bucket's do. No S3 on a
             # stub run: without the bucket name the URL isn't a valid store.
-            substituters = file://${{ env.GHA_CACHE_DIR }}?priority=10 https://cache.nixos.org/ ${{ env.NIX_SECRETS == 'real' && format('{0}&priority=50', env.S3_CACHE_STORE_URL) || '' }}
+            # On the fork every run is a stub run, with no key to sign with, so
+            # its entries are unsigned and trusted as they are: that trusts
+            # whatever can write the fork's Actions cache. Upstream, every
+            # run keeps checking signatures.
+            substituters = file://${{ env.GHA_CACHE_DIR }}?priority=10${{ github.event.repository.fork && '&trusted=1' || '' }} https://cache.nixos.org/ ${{ env.NIX_SECRETS == 'real' && format('{0}&priority=50', env.S3_CACHE_STORE_URL) || '' }}
             trusted-public-keys = cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY= s3:g+tSfjDOsI+PlY7ZGs981O+IIAYadMSzSz4NMm/kwIk=
       # After the Nix install, not before, so the installer finds /nix as
       # nothing-but-nix left it. The runner user extracts the archive, hence the
@@ -161,8 +165,10 @@ jobs:
           fi
           nix build -L "$attr" 2>&1 | tee build.log
           exit "${PIPESTATUS[0]}"
+      # On the fork's main pushes too, without S3: they fill the entry the Save
+      # step keeps, which is what gha-vm (vm.yml) substitutes from.
       - name: Push to S3 cache
-        if: ${{ success() && matrix.target != 'flake-check' && steps.build.outputs.cached != 'true' && env.NIX_SECRETS == 'real' }}
+        if: ${{ success() && matrix.target != 'flake-check' && steps.build.outputs.cached != 'true' && (env.NIX_SECRETS == 'real' || (github.event.repository.fork && github.event_name == 'push')) }}
         env:
           S3_CACHE_BUCKET: ${{ secrets.S3_CACHE_BUCKET }}
           AWS_ENDPOINT_URL: https://${{ secrets.S3_CACHE_ENDPOINT }}
@@ -177,7 +183,9 @@ jobs:
           # steps (nothing-but-nix's post-run-action among them) could read it;
           # every host trusts this key. printenv, not echo, so it can't reach
           # the log.
-          nix store sign --recursive --key-file <(printenv NIX_CACHE_SIGNING_KEY) "$out"
+          if [ "$NIX_SECRETS" = real ]; then
+            nix store sign --recursive --key-file <(printenv NIX_CACHE_SIGNING_KEY) "$out"
+          fi
           # The cache directory doubles as the staging area for the upload.
           # `nix copy` can't write the filtered subset directly: a binary-cache
           # destination rejects paths whose references it doesn't already hold,
@@ -215,6 +223,7 @@ jobs:
           comm -23 <(find . -type f -printf '%P\n' | sort) <(sort -u "$keep") \
             | xargs -r -d '\n' rm --
           du -sh .
+          [ "$NIX_SECRETS" = real ] || exit 0
           # --size-only: these names are content-addressed, so a key already
           # there at the same size needs no re-upload — a plain sync compares
           # mtimes and would re-send everything. No --delete, so this never
