@@ -25,6 +25,7 @@ This host is aarch64 without KVM. For a test that needs either (a NixOS VM test,
 
 ```bash
 name=$(gha-vm up 60)        # lifetime in minutes, at most about 350; takes about a minute
+                            # substitutes what CI built for framework; `gha-vm up 60 nas` for nas's, '' for none
 gha-vm nix "$name" build -L .#ATTR --override-input nix-secrets path:./ci/secrets-stub
 gha-vm ssh "$name" 'uname -m; ls -l /dev/kvm'
 gha-vm down "$name"         # `gha-vm ls` lists the ones still up

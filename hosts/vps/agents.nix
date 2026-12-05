@@ -214,7 +214,7 @@ let
       state=''${XDG_STATE_HOME:-$HOME/.local/state}/gha-vm
       key=$state/id_ed25519
       usage() {
-        echo "usage: gha-vm up [MINUTES] | ssh NAME [ARGS...] | nix NAME COMMAND [ARGS...] | down NAME | ls" >&2
+        echo "usage: gha-vm up [MINUTES [HOST]] | ssh NAME [ARGS...] | nix NAME COMMAND [ARGS...] | down NAME | ls" >&2
         exit 2
       }
       vm() {
@@ -238,8 +238,12 @@ let
           { echo "gha-vm: $repo's main is ''${sync:-unknown} against upstream's; sync it: git push fork origin/main:main" >&2; exit 1; }
         # The runner takes openssh and dumbpipe from our nixpkgs revision, and
         # dumbpipe with the same override as ours, so both ends run the same one.
+        # HOST picks whose CI cache the runner substitutes from; vm.yml has the
+        # default, and an empty one turns it off.
+        cache=()
+        [ -z "''${3+set}" ] || cache=(-f "cache=$3")
         url=$(gh workflow run vm.yml -R "$repo" -f ssh_key="$(<"$key.pub")" -f minutes="''${2:-60}" \
-          -f nixpkgs=${inputs.nixpkgs.rev} | grep -o "https://github.com/$repo/actions/runs/[0-9]*$") ||
+          -f nixpkgs=${inputs.nixpkgs.rev} "''${cache[@]}" | grep -o "https://github.com/$repo/actions/runs/[0-9]*$") ||
           { echo "gha-vm: gh gave no run URL" >&2; exit 1; }
         id=''${url##*/} name=gha-''${url##*/}
         echo "gha-vm: $name is $url" >&2
@@ -289,7 +293,12 @@ let
       nix)
         vm "''${2-}"
         [ -n "''${3-}" ] || usage
-        NIX_SSHOPTS="-F $dir/ssh_config" exec nix "$3" --eval-store auto --store "ssh-ng://$2" "''${@:4}"
+        # ssh-ng sends this machine's substituters, which replace the
+        # runner's own for its trusted user: name the runner's here instead,
+        # its cache of CI's builds included (see vm.yml). The vps's daemon,
+        # only the eval store here, warns that it ignores them.
+        NIX_SSHOPTS="-F $dir/ssh_config" exec nix "$3" --eval-store auto --store "ssh-ng://$2" \
+          --option substituters "file:///nix/.gha-cache?priority=10&trusted=1 https://cache.nixos.org/" "''${@:4}"
         ;;
       down)
         vm "''${2-}"

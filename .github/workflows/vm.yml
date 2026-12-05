@@ -21,6 +21,10 @@ on:
         description: nixpkgs revision for openssh and dumbpipe, the vps's own
         type: string
         required: true
+      cache:
+        description: Host whose build.yaml cache from main to substitute from, empty for none
+        type: string
+        default: framework
 permissions:
   statuses: write
 jobs:
@@ -30,6 +34,26 @@ jobs:
       # Also opens /dev/kvm, makes runner a trusted user, and so gives the
       # daemon the kvm system feature.
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        with:
+          extra_nix_config: |
+            extra-substituters = file:///nix/.gha-cache?priority=10&trusted=1
+      # What build.yaml's newest main run built for this host and
+      # cache.nixos.org lacks, so a build here substitutes it instead of
+      # compiling it again. The path is build.yaml's: actions/cache matches only
+      # entries saved from the same path. The runner user extracts the archive,
+      # hence the directory it owns. Unsigned, as build.yaml saves it on the
+      # fork: this trusts whatever can write this repository's Actions cache,
+      # as the dumbpipe cache below does, but unlike that exact key, a newer
+      # entry wins here, and the next main push saves it again, so one bad
+      # write lasts. `gha-vm nix` names the substituters itself (see there).
+      - if: inputs.cache != ''
+        run: sudo install -d -o "$(id -u)" -g "$(id -g)" /nix/.gha-cache
+      - if: inputs.cache != ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /nix/.gha-cache
+          key: nix-binary-cache-${{ inputs.cache }}-${{ github.sha }}
+          restore-keys: nix-binary-cache-${{ inputs.cache }}-
       # TODO: the vps's dumbpipe, from packages/dumbpipe.nix (see there). Drop
       # these steps with that file, and take dumbpipe from nixpkgs below again.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
