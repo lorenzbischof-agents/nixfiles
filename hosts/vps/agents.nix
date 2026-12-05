@@ -349,7 +349,7 @@ in
   # The agents are most of what this box (4 cores, 23G, no swap) is for, so
   # they may use nearly all of it - but a runaway agent must not starve the
   # services beside it (cook-server, galaxus-mcp, nginx, which together need
-  # about 1G). The memory ceiling leaves those ~3G; the low CPU and IO weights
+  # about 1G). Together with Jane's 4G cap, this leaves those ~3G; the low CPU and IO weights
   # let agents use every core when the box is idle and make them yield the
   # moment another service wants it. A cap at 6G once throttled the slice so
   # hard that hc stopped answering with ~10 Claude sessions open, each with
@@ -358,8 +358,8 @@ in
   systemd.slices."user-${toString uid}" = {
     overrideStrategy = "asDropin";
     sliceConfig = {
-      MemoryHigh = "19G";
-      MemoryMax = "20G";
+      MemoryHigh = "15G";
+      MemoryMax = "16G";
       TasksMax = 4096;
       CPUWeight = 20;
       IOWeight = 20;
