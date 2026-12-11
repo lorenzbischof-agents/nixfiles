@@ -101,6 +101,41 @@ let
     ];
   } (builtins.readFile ./t3-voice-login.py);
 
+  # pywayland ships wayland-protocols' bindings, not wlroots' input-method-v2,
+  # which Sway implements. Its wl_seat and wl_surface come from pywayland's
+  # own module, so they are the classes it already uses.
+  inputMethodBindings =
+    pkgs.runCommand "pywayland-input-method-v2"
+      {
+        nativeBuildInputs = [ (pkgs.python3.withPackages (ps: [ ps.pywayland ])) ];
+        # The scanner asks pkg-config for wayland.xml, given below anyway.
+        PKG_CONFIG = "false";
+      }
+      ''
+        python3 -m pywayland.scanner -o $out/wayland_im -i \
+          ${pkgs.wayland-scanner}/share/wayland/wayland.xml \
+          ${pkgs.wlroots.src}/protocol/input-method-unstable-v2.xml
+        echo "from pywayland.protocol.wayland import *  # noqa: F401,F403" > $out/wayland_im/wayland.py
+      '';
+
+  # The dots at the text cursor while auto-dictate records; see voice-caret.py.
+  voiceCaret = pkgs.writers.writePython3Bin "voice-caret" {
+    libraries = with pkgs.python3Packages; [
+      numpy
+      pywayland
+    ];
+    flakeIgnore = [ "E501" ];
+    makeWrapperArgs = [
+      "--prefix"
+      "PYTHONPATH"
+      ":"
+      "${inputMethodBindings}"
+      # The bar's recording red.
+      "--add-flags"
+      config.my.theme.palette.base08
+    ];
+  } (builtins.readFile ./voice-caret.py);
+
   voiceCfg = config.my.programs.autoDictate.voice;
   coordinatorCfg = config.my.programs.coordinator;
 
@@ -355,6 +390,7 @@ in
             # Kept only while the bar's switch is on.
             "--segments=%S/auto-dictate/segments"
             "--settings=${lib.escapeShellArg config.my.programs.autoDictate.settingsFile}"
+            "--caret=${lib.getExe voiceCaret}"
           ]
           ++ lib.optionals voiceCfg.enable [
             "--coordinator-project=${lib.escapeShellArg coordinatorCfg.project}"
