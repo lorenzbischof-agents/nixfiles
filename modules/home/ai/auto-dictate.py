@@ -107,9 +107,9 @@ TURN_DONE = 0.5  # Smart Turn's probability that ends the segment, at once...
 # ...but a commit (Enter, a voice message) waits until the silence lasts this
 # long. Committing at once, at 0.2 s, cut turns short that went on right
 # after, as LiveKit's 0.5 s minimum avoids; speech within it puts the commit
-# off and continues the utterance instead. 1.2 s left too little room to
-# pause between sentences.
-COMMIT_SILENCE = frames(2)
+# off and continues the utterance instead. 1.2 s and then 2 s left too little
+# room to pause between sentences.
+COMMIT_SILENCE = frames(3)
 TURN_SECONDS = 8  # the audio Smart Turn takes, the turn's last 8 s
 # Silence that ends a segment when Smart Turn says the speaker isn't done.
 # A plain 0.5 s here cut "Could we -" and "Like" off mid-sentence; 1.5 s
@@ -2232,8 +2232,7 @@ class Segmenter:
         self.count += 1
         self.recent.append(frame)
         if self.idle:
-            # Due before this frame's speech, which then can't put it off:
-            # a segment ended by PAUSE is past it already.
+            # Due before this frame's speech, which then can't put it off.
             if commit_at is not None and self.count >= commit_at:
                 with commits_lock:
                     commits_queued += 1
@@ -2334,8 +2333,8 @@ def file_frames(path):
         pcm = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16)
     for i in range(0, len(pcm) - FRAME + 1, FRAME):
         yield pcm[i : i + FRAME]
-    # Trailing silence, so the last segment closes.
-    yield from [np.zeros(FRAME, dtype=np.int16)] * (PAUSE + 1)
+    # Trailing silence, so the last segment closes and is committed.
+    yield from [np.zeros(FRAME, dtype=np.int16)] * (PAUSE + COMMIT_SILENCE)
 
 
 class Unplugged(Exception):
