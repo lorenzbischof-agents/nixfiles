@@ -140,22 +140,24 @@ class PlaybackTests(unittest.TestCase):
         self.player.kill.assert_not_called()
         dictate.notify_segment.assert_not_called()
 
-    def test_only_a_live_profile_match_lowers_other_apps_until_the_end(self):
+    def test_speech_onset_lowers_other_apps_whatever_the_check_decides(self):
         others = self.speaker.others
-        self.listener.voice.return_value = np.array([0.1])  # another voice
-        self.speak(dictate.LIVE_DECIDE_SPEECH)
-        self.probe.check_once()
-        self.assertNotIn("speech", others.reasons)
-        self.probe.stop()
-        self.assertEqual(others.until, 0)  # nothing to hold
-        self.listener.voice.return_value = np.array([0.8])
-        self.speak(dictate.LIVE_CHECK_SPEECH)
-        with patch.object(threading.Thread, "start"):
-            self.probe.check_once()
-        self.assertIn("speech", others.reasons)
-        self.probe.stop()
-        self.assertNotIn("speech", others.reasons)
-        self.assertEqual(others.until, self.now + dictate.OTHERS_SPEECH_HOLD)
+        for voice, profile in ((0.1, True), (0.8, True), (0.8, False)):
+            with self.subTest(voice=voice, profile=profile):
+                self.listener.voice.return_value = np.array([voice])
+                self.listener.profile = np.array([1.0]) if profile else None
+                others.until = 0
+                self.probe.start([self.frame])
+                self.assertIn("speech", others.reasons)  # before any check
+                for _ in range(dictate.LIVE_DECIDE_SPEECH - 1):
+                    self.probe.push(self.frame, True)
+                with patch.object(threading.Thread, "start"):
+                    while self.probe.check_once():
+                        pass
+                self.assertIn("speech", others.reasons)
+                self.probe.stop()
+                self.assertNotIn("speech", others.reasons)
+                self.assertEqual(others.until, self.now + dictate.OTHERS_SPEECH_HOLD)
 
     def test_dictation_without_voice_mode_lowers_other_apps(self):
         with patch.object(threading.Thread, "start"):
@@ -163,21 +165,24 @@ class PlaybackTests(unittest.TestCase):
             probe = dictate.VoiceProbe(None, others)
         probe.attach(self.listener)
         probe.start([self.frame])
-        for _ in range(dictate.LIVE_CHECK_SPEECH - 1):
-            probe.push(self.frame, True)
-        with patch.object(threading.Thread, "start"):
-            probe.check_once()
         self.assertIn("speech", others.reasons)
         probe.stop()
         self.assertNotIn("speech", others.reasons)
         self.assertGreater(others.until, self.now)
 
-    def test_c50_only_match_lowers_no_other_apps(self):
-
-        self.listener.profile = None
-        self.speak(dictate.LIVE_ECHO_SPEECH)
-        self.probe.check_once()
-        self.assertNotIn("speech", self.speaker.others.reasons)
+    def test_segment_too_short_to_send_still_restores_other_apps(self):
+        others = self.speaker.others
+        vad = Mock(side_effect=lambda frame: float(frame.any()))
+        segmenter = dictate.Segmenter(vad, Mock(return_value=1), self.probe)
+        silence = self.frame * 0
+        segmenter.feed(silence)
+        segmenter.feed(self.frame)  # a click: onset, then nothing
+        self.assertIn("speech", others.reasons)
+        while not segmenter.idle:
+            segmenter.feed(silence)
+        self.assertTrue(dictate.segments.empty())
+        self.assertNotIn("speech", others.reasons)
+        self.assertEqual(others.until, self.now + dictate.OTHERS_SPEECH_HOLD)
 
     def test_probe_error_clears_ducking(self):
         self.listener.voice.side_effect = RuntimeError("inference error")

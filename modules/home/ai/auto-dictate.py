@@ -239,10 +239,10 @@ OTHERS_GAIN = 0.126
 OTHERS_FADE = 0.25
 OTHERS_RELEASE = 0.6
 OTHERS_HOLD = 0.5
-# The user's speech, once the live check matched their voice, lowers them
-# too, wherever it goes, and holds them down OTHERS_SPEECH_HOLD after the
-# segment ends: long enough for the next sentence's segment to match (a
-# pause, then 0.4 s of speech), so speaking on doesn't swell the music.
+# Speech lowers them too, from its onset (the VAD opening a segment), before
+# and whatever the live voice check decides, wherever it goes, and holds them
+# down OTHERS_SPEECH_HOLD after the segment ends: long enough for the next
+# sentence's onset, so speaking on doesn't swell the music.
 OTHERS_SPEECH_HOLD = 1.5
 OTHERS_POLL = 0.5  # seconds between looks for new streams while held down
 POLL_RUNNING = 0.3  # seconds between reads of the thread while it works...
@@ -440,9 +440,9 @@ class VoiceProbe:
 
     Check a growing prefix with preroll until a match or the voiced-audio
     deadline. In voice mode, lower the reply's volume while checking and hold
-    that reply on a profile match. A profile match also lowers other apps
-    (`others`) until the segment ends. The full segment still decides
-    dictation.
+    that reply on a profile match. Every segment lowers other apps
+    (`others`) from its start until it ends, whatever the check decides. The
+    full segment still decides dictation.
     """
 
     def __init__(self, speaker, others):
@@ -473,6 +473,7 @@ class VoiceProbe:
             self.frames = list(initial_frames)
             self.voiced = 1
             self.next_check = LIVE_CHECK_SPEECH
+            self.others.lower("speech", True)
             if self.playback is not None and self.profile_enabled():
                 self.speaker.duck(self.playback)
 
@@ -582,7 +583,6 @@ class VoiceProbe:
                     self.matched = gen
                     if self.playback is not None:
                         self.barged = self.speaker.hold(self.playback)
-                    self.others.lower("speech", True)
                 self.finish_live()
                 log(f"  live voice: matched at {speech_s:.2f}s ({summary})")
             elif voiced_count >= LIVE_DECIDE_SPEECH:
@@ -1293,7 +1293,7 @@ class OthersDucking:
         self.lock = threading.Lock()  # held while writing to PipeWire
         self.event = threading.Event()
         # What lowers them now: "reply" while a reply's player is open,
-        # "speech" while a segment matched live to the user's voice is.
+        # "speech" while a segment is open, from its speech onset.
         self.reasons = set()
         self.until = 0.0  # when the release may start
         self.level = 0.0  # dB applied now, from 0 down to that of OTHERS_GAIN
